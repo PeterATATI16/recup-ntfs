@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .carve import carve
 from .disks import browse, list_disks, locate
 from .export import check_destination, recover
 from .ntfs import NTFSError, Source, Volume, find_volumes
@@ -24,18 +25,19 @@ class State:
         self.scanning = False
         self.progress = 0
         self.error = ""
+        self.phase = ""
         self.source = ""
         self.files = {}  # id -> (volume, fichier)
 
-    def start_scan(self, path):
+    def start_scan(self, path, deep=False):
         with self.lock:
             if self.scanning:
                 raise ValueError("une analyse est déjà en cours")
             self.scanning, self.progress, self.error, self.files = True, 0, "", {}
             self.source = path
-        threading.Thread(target=self._scan, args=(path,), daemon=True).start()
+        threading.Thread(target=self._scan, args=(path, deep), daemon=True).start()
 
-    def _scan(self, path):
+    def _scan(self, path, deep):
         try:
             source = Source(path)
             offsets = find_volumes(source)
@@ -48,7 +50,12 @@ class State:
                 def report(done, total, index=index):
                     self.progress = int(100 * (index + done / max(total, 1)) / len(offsets))
 
-                for entry in volume.scan(report):
+                self.phase, self.progress = "Lecture de l'index (MFT)", 0
+                entries = volume.scan(report)
+                if deep:
+                    self.phase, self.progress = "Recherche par signatures dans l'espace libre", 0
+                    entries += carve(volume, entries, report)
+                for entry in entries:
                     if len(offsets) > 1:
                         entry.folder = f"volume{index + 1}/{entry.folder}"
                     files[len(files)] = (volume, entry)
@@ -124,7 +131,7 @@ def make_handler(state, token):
                 return self._send(403, {"error": "jeton invalide"})
             if url.path == "/api/status":
                 return self._send(200, {"scanning": state.scanning, "progress": state.progress,
-                                        "error": state.error, "count": len(state.files)})
+                                        "error": state.error, "phase": state.phase, "count": len(state.files)})
             if url.path == "/api/files":
                 page = args.get("page", "0")
                 return self._send(200, state.search(args.get("q", ""), args.get("status", ""),
@@ -147,7 +154,7 @@ def make_handler(state, token):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
                 if self.path == "/api/scan":
-                    state.start_scan(body["source"].strip())
+                    state.start_scan(body["source"].strip(), bool(body.get("deep")))
                     return self._send(200, {})
                 if self.path == "/api/recover":
                     return self._send(200, state.recover(body["ids"], body["destination"]))

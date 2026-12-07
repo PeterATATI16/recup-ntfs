@@ -32,6 +32,9 @@
 <form id="scanForm" class="row">
   <input id="source" type="text" required placeholder="Image disque ou périphérique (ex. /dev/rdisk4, \\.\E:)">
   <button id="scanButton">Analyser</button>
+  <label title="Cherche aussi dans l'espace libre (Office, PDF, JPEG, PNG, ZIP). Beaucoup plus long. Noms et dossiers d'origine perdus.">
+    <input id="deep" type="checkbox"> Analyse approfondie (plus longue)
+  </label>
 </form>
 <p id="scope" hidden><span id="scopeText"></span> <button id="clearScope" type="button">Voir tout le disque</button></p>
 <progress id="progress" max="100" value="0" hidden></progress>
@@ -144,7 +147,10 @@ async function load() {
 async function poll() {
   const state = await api("/api/status");
   $("progress").value = state.progress;
-  if (state.scanning) return void setTimeout(poll, 500);
+  if (state.scanning) {
+    say(`${state.phase || "Analyse en cours"}… ${state.progress} %`);
+    return void setTimeout(poll, 500);
+  }
   $("progress").hidden = true;
   $("scanButton").disabled = false;
   if (state.error) return say(`Erreur : ${state.error}`);
@@ -156,7 +162,10 @@ async function poll() {
 $("scanForm").onsubmit = async event => {
   event.preventDefault();
   try {
-    await api("/api/scan", { source: $("source").value });
+    const deep = $("deep").checked;
+    await api("/api/scan", { source: $("source").value, deep });
+    // Les fichiers trouvés par signatures n'ont plus de dossier d'origine.
+    if (deep) setScope("");
     selected.clear(); updateButton(); page = 0;
     $("results").hidden = true;
     $("progress").hidden = false;

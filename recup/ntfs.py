@@ -238,6 +238,7 @@ class Volume:
         if not data or data.resident is not None:
             raise NTFSError("MFT illisible")
         self.mft_runs, self.mft_size = data.runs, data.size
+        self._bitmap = None
 
     def _read_cluster(self, lcn, skip, size):
         return self.source.read(self.offset + lcn * self.cluster_size + skip, size)
@@ -310,6 +311,23 @@ class Volume:
             used += ((bits >> (lcn % 8)) & ((1 << length) - 1)).bit_count()
         return used, total
 
+    def read_bitmap(self, attributes=None):
+        """Carte d'occupation des clusters ($Bitmap)."""
+        if attributes is None:
+            if self._bitmap is not None:
+                return self._bitmap
+            attributes = []
+            for record in self.iter_records():
+                if record.number == BITMAP_RECORD:
+                    attributes = record.attributes
+                    break
+        data = self._data_of(attributes)
+        if data is None:
+            raise NTFSError("$Bitmap illisible")
+        self._bitmap = data.resident if data.resident is not None else b"".join(
+            self.iter_stream(data.runs, data.size))
+        return self._bitmap
+
     def scan(self, progress=None):
         folders, deleted, extensions, bitmap_attrs = [], [], {}, []
         for record in self.iter_records(progress):
@@ -332,11 +350,7 @@ class Volume:
             if name:
                 directories[record.number] = (*name, record.sequence, record.in_use)
 
-        data = self._data_of(bitmap_attrs)
-        if data is None:
-            raise NTFSError("$Bitmap illisible")
-        bitmap = data.resident if data.resident is not None else b"".join(
-            self.iter_stream(data.runs, data.size))
+        bitmap = self.read_bitmap(bitmap_attrs)
 
         def folder_of(parent, sequence):
             parts, seen = [], set()

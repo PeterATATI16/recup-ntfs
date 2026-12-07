@@ -1,8 +1,12 @@
+import io
 import struct
 import tempfile
 import unittest
+import zipfile
+import zlib
 from pathlib import Path
 
+from recup.carve import carve, free_extents
 from recup.export import recover, safe_name
 from recup.ntfs import Source, Volume, find_volumes
 from tests.make_image import (CLUSTER, MFT_LCN, NOTE, PHOTO, RECORD, build,
@@ -85,6 +89,43 @@ class NTFSTest(unittest.TestCase):
         self.assertEqual(files["budget.xlsx"].folder, "Users/Moi/Documents")
         self.assertEqual(files["plan.txt"].folder, "Users/Moi/Projets")
         self.assertFalse([name for name in files if name.startswith("$")])
+
+    def test_carves_whole_files_from_free_space(self):
+        def office(folder):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as archive:
+                archive.writestr("[Content_Types].xml", "<x/>")
+                archive.writestr(f"{folder}/document.xml", "abc" * 3000)
+            return out.getvalue()
+
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", bytes(13)) + chunk(b"IDAT", b"p" * 5000) + chunk(b"IEND", b"")
+        # La vignette dans APP1 contient sa propre fin d'image : elle ne doit pas couper.
+        thumbnail = b"\xff\xd8\xff\xd9"
+        jpeg = (b"\xff\xd8\xff\xe1" + struct.pack(">H", 2 + len(thumbnail)) + thumbnail
+                + b"\xff\xda\x00\x02" + b"i\xff\x00j\xff\xd0" * 900 + b"\xff\xd9")
+        pdf = b"%PDF-1.7\ncontenu\n%%EOF\najout\n%%EOF\n"
+        expected = {"xlsx": (14, office("xl")), "png": (24, png), "jpg": (32, jpeg),
+                    "pdf": (44, pdf), "docx": (55, office("word"))}
+        image = bytearray(build())
+        for lcn, content in expected.values():
+            image[lcn * CLUSTER:lcn * CLUSTER + len(content)] = content
+        # Cheval sur un cluster occupé (40) : à ne pas reconstituer.
+        broken = office("ppt")
+        image[39 * CLUSTER:39 * CLUSTER + len(broken)] = broken
+
+        volume = Volume(self.open(bytes(image)))
+        found = {f.name.rsplit(".", 1)[1]: f for f in carve(volume, volume.scan())}
+        self.assertEqual(set(found), set(expected))
+        for extension, (_, content) in expected.items():
+            path = recover(volume, found[extension], self.dir)
+            self.assertEqual(path.read_bytes(), content, extension)
+
+    def test_free_extents(self):
+        self.assertEqual(list(free_extents(bytes([0b00000011, 0, 0xFF, 0b01111111]), 32)),
+                         [(2, 14), (31, 1)])
 
     def test_mbr_partition(self):
         mbr = bytearray(1024 * 1024)

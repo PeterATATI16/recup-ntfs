@@ -46,6 +46,12 @@ Puis analysez `demo.img` dans l'interface.
 Récupérez toujours vers **un autre disque**. Le contrôle automatique de ce point
 est impossible avec une image disque ou `\\.\PhysicalDriveN`.
 
+## Analyse approfondie
+
+Cochez « Analyse approfondie » pour chercher aussi dans l'espace libre les fichiers
+dont l'entrée MFT a disparu : Office (docx, xlsx, pptx), PDF, JPEG, PNG, ZIP.
+Ils apparaissent dans `_signatures/`.
+
 ## États
 
 - **Bon** : les emplacements du fichier sont encore libres (probable, pas garanti).
@@ -61,9 +67,9 @@ d'origine quand l'information n'a pas été écrasée.
 
 ## Limites actuelles
 
-- Pas d'analyse par signatures (si l'entrée MFT a disparu, le fichier est invisible).
+- Analyse par signatures : fichiers d'un seul tenant uniquement, noms et dossiers perdus.
 - Pas de volumes BitLocker.
-- Testé sur une image synthétique, pas encore sur un volume créé par Windows.
+- MFT validée sur une clé USB formatée par Windows ; signatures testées sur image synthétique.
 
 ## Tests
 
