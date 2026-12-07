@@ -5,7 +5,8 @@ from pathlib import Path
 
 from recup.export import recover, safe_name
 from recup.ntfs import Source, Volume, find_volumes
-from tests.make_image import NOTE, PHOTO, build
+from tests.make_image import (CLUSTER, MFT_LCN, NOTE, PHOTO, RECORD, build,
+                              file_name, record, resident)
 
 
 class NTFSTest(unittest.TestCase):
@@ -46,6 +47,44 @@ class NTFSTest(unittest.TestCase):
         first = recover(volume, files["courses.txt"], self.dir)
         second = recover(volume, files["courses.txt"], self.dir)
         self.assertNotEqual(first, second)
+
+    def test_folder_named_in_extension_record(self):
+        image = bytearray(build())
+        extra = {
+            23: record([], True, True),
+            24: record([file_name("Documents", 5, 5)], True, base=23),
+            25: record([file_name("budget.xlsx", 23, 2), resident(0x80, b"x")]),
+        }
+        for number, data in extra.items():
+            start = MFT_LCN * CLUSTER + number * RECORD
+            image[start:start + RECORD] = data
+        files = {f.name: f for f in Volume(self.open(bytes(image))).scan()}
+        self.assertEqual(files["budget.xlsx"].folder, "Documents")
+
+    def test_emptied_recycle_bin_restores_original_names(self):
+        def info(path):
+            text = (path + "\0").encode("utf-16-le")
+            return struct.pack("<QQQI", 2, 1, 0, len(text) // 2) + text
+
+        image = bytearray(build())
+        extra = {
+            23: record([file_name("$Recycle.Bin", 5, 5)], True, True),
+            24: record([file_name("S-1-5-21", 23, 2)], True, True),
+            25: record([file_name("$IAB12.xlsx", 24, 2),
+                        resident(0x80, info("C:\\Users\\Moi\\Documents\\budget.xlsx"))]),
+            26: record([file_name("$RAB12.xlsx", 24, 2), resident(0x80, b"chiffres")]),
+            27: record([file_name("$ICD34", 24, 2),
+                        resident(0x80, info("C:\\Users\\Moi\\Projets"))]),
+            28: record([file_name("$RCD34", 24, 2)], is_dir=True, sequence=3),
+            29: record([file_name("plan.txt", 28, 2), resident(0x80, b"plan")]),
+        }
+        for number, data in extra.items():
+            start = MFT_LCN * CLUSTER + number * RECORD
+            image[start:start + RECORD] = data
+        files = {f.name: f for f in Volume(self.open(bytes(image))).scan()}
+        self.assertEqual(files["budget.xlsx"].folder, "Users/Moi/Documents")
+        self.assertEqual(files["plan.txt"].folder, "Users/Moi/Projets")
+        self.assertFalse([name for name in files if name.startswith("$")])
 
     def test_mbr_partition(self):
         mbr = bytearray(1024 * 1024)

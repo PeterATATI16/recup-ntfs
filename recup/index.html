@@ -127,6 +127,13 @@ async function load() {
     tr.lastChild.className = file.status;
     return tr;
   }));
+  if (!data.total) {
+    const cell = $("rows").insertRow().insertCell();
+    cell.colSpan = 6;
+    cell.textContent = scope
+      ? "Aucun fichier supprimé rattaché à ce dossier. Cliquez sur « Voir tout le disque » et filtrez par nom ou extension."
+      : "Aucun fichier ne correspond au filtre.";
+  }
   $("all").checked = false;
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
   $("pageInfo").textContent = `${data.total} fichier(s), page ${page + 1} / ${pages}`;

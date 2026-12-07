@@ -200,6 +200,22 @@ class DeletedFile:
     initialized: int
 
 
+def parse_recycle_info(data):
+    """Chemin d'origine inscrit dans un fichier $I de la Corbeille, sans la lettre du lecteur."""
+    if len(data) < 26:
+        return None
+    version = struct.unpack_from("<Q", data, 0)[0]
+    if version == 1:  # Windows Vista à 8.1
+        raw = data[24:]
+    elif version == 2 and len(data) >= 28:  # Windows 10 et 11
+        raw = data[28:28 + 2 * struct.unpack_from("<I", data, 24)[0]]
+    else:
+        return None
+    path = raw.decode("utf-16-le", "replace").split("\0")[0]
+    parts = [p for p in path.split("\\") if p]
+    return "/".join(parts[1:]) if len(parts) > 1 else None
+
+
 class Volume:
     def __init__(self, source, offset=0):
         self.source = source
@@ -295,7 +311,7 @@ class Volume:
         return used, total
 
     def scan(self, progress=None):
-        directories, deleted, extensions, bitmap_attrs = {}, [], {}, []
+        folders, deleted, extensions, bitmap_attrs = [], [], {}, []
         for record in self.iter_records(progress):
             if record.base:
                 extensions.setdefault(record.base, []).extend(record.attributes)
@@ -303,11 +319,18 @@ class Volume:
             if record.number == BITMAP_RECORD:
                 bitmap_attrs = record.attributes
             if record.is_dir:
-                name = _file_name(record)
-                if name:
-                    directories[record.number] = (*name, record.sequence, record.in_use)
+                folders.append(record)
             elif not record.in_use:
                 deleted.append(record)
+
+        # Après la lecture complète : le nom d'un dossier peut se trouver
+        # dans un enregistrement d'extension.
+        directories = {}
+        for record in folders:
+            record.attributes += extensions.get(record.number, [])
+            name = _file_name(record)
+            if name:
+                directories[record.number] = (*name, record.sequence, record.in_use)
 
         data = self._data_of(bitmap_attrs)
         if data is None:
@@ -359,7 +382,33 @@ class Volume:
                         status = "bon"
             results.append(DeletedFile(record.number, name[0], folder_of(name[1], name[2]),
                                        size, modified, status, resident, runs, initialized))
-        return results
+        return self._restore_recycled(results)
+
+    def _restore_recycled(self, results):
+        """Corbeille vidée : $Rxxx est le contenu, $Ixxx garde le chemin d'origine."""
+        originals, infos = {}, {}
+        for entry in results:
+            if (entry.folder.lower().startswith("$recycle.bin/") and entry.name.startswith("$I")
+                    and entry.status == "bon" and entry.size <= 4096):
+                try:
+                    original = parse_recycle_info(b"".join(self.read_file(entry)))
+                except NTFSError:
+                    continue
+                if original:
+                    key = f"{entry.folder}/$R{entry.name[2:]}".lower()
+                    originals[key], infos[key] = original, entry.id
+
+        used = set()
+        for entry in results:
+            full = f"{entry.folder}/{entry.name}"
+            parts = full.split("/")
+            # $Recycle.Bin / identifiant utilisateur / $Rxxx [/ sous-dossiers]
+            key = "/".join(parts[:3]).lower()
+            if key in originals:
+                restored = "/".join([originals[key], *parts[3:]])
+                entry.folder, _, entry.name = restored.rpartition("/")
+                used.add(infos[key])
+        return [entry for entry in results if entry.id not in used]
 
     def read_file(self, entry):
         if entry.status == "non_gere":

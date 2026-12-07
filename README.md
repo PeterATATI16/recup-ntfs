@@ -53,6 +53,12 @@ est impossible avec une image disque ou `\\.\PhysicalDriveN`.
 - **Écrasé** : tout a été réutilisé.
 - **Non géré** : fichier compressé ou chiffré par NTFS.
 
+## Corbeille
+
+Un fichier encore dans la Corbeille n'est pas supprimé : il n'apparaît pas, restaurez-le
+depuis Windows. Une fois la Corbeille vidée, l'outil retrouve son nom et son dossier
+d'origine quand l'information n'a pas été écrasée.
+
 ## Limites actuelles
 
 - Pas d'analyse par signatures (si l'entrée MFT a disparu, le fichier est invisible).
