@@ -1,0 +1,33 @@
+name: Exécutable Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tests
+        run: python -m unittest
+      - name: Essai sur un vrai volume NTFS
+        run: python -m tests.windows_reel
+      - name: Construire l'exécutable
+        run: |
+          python -m pip install pyinstaller
+          python -m PyInstaller --noconfirm --onedir --console --uac-admin --name recup-ntfs --add-data "recup\index.html;recup" lancer.py
+      - name: Vérifier l'exécutable
+        run: python tests/essai_exe.py dist\recup-ntfs\recup-ntfs.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recup-ntfs-windows
+          path: dist/recup-ntfs/
